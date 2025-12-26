@@ -1,9 +1,8 @@
 {
-    // 1. 이 프로젝트는 무조건 'pal' 환경(Py 3.12)을 사용한다고 선언
+    // 중요: 방금 만든 pal 환경의 절대 경로 지정
     "python.defaultInterpreterPath": "/home/samchunghwang/anaconda3/envs/pal/bin/python",
-    // 2. 터미널을 열 때 위 환경을 자동으로 활성화
+    // 터미널 실행 시 자동 활성화
     "python.terminal.activateEnvironment": true,
-    // 3. 린팅/포매팅 설정 (선택사항)
-    "python.analysis.typeCheckingMode": "basic",
-    "editor.formatOnSave": true
+    // 린팅 설정
+    "python.analysis.typeCheckingMode": "basic"
 }

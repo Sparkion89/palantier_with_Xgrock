@@ -2,15 +2,14 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Python: 현재 파일 실행 (PAL)",
+            "name": "Python: Palantier 실행",
             "type": "debugpy",
             "request": "launch",
             "program": "${file}",
             "console": "integratedTerminal",
             "justMyCode": true,
-            // 핵심: 올바른 인터프리터 경로를 강제 지정
+            // 핵심: 실행 시 무조건 pal 파이썬 사용
             "python": "/home/samchunghwang/anaconda3/envs/pal/bin/python",
-            // 환경 변수 설정
             "env": {
                 "PYTHONPATH": "${workspaceFolder}",
                 "XAI_API_KEY": "${env:XAI_API_KEY}"
