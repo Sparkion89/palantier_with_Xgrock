@@ -8,33 +8,17 @@ from dotenv import load_dotenv
 load_dotenv()
 
 def main():
+    #[수정 1] xAI API를 안 쓸 때를 대비해 기본값 설정 (이 줄을 추가하세요)
+    sentiment = "Neutral" 
+
     print("--- Cloud Cortex: xAI Grok Query ---")
-    sentiment = "Neutral"
     try:
         xai_client = Client(api_key=os.getenv("XAI_API_KEY"))
-        
         prompt = "Based on the most recent news and tweets, what is the sentiment for Tesla (TSLA)? Answer with a single word: Positive, Negative, or Neutral."
-        
-        # 검증된 구조 (이전 성공 기반)
-        messages = [
-            {
-                "content": [
-                    {"text": prompt}
-                ]
-            }
-        ]
-        
-        response = xai_client.chat.create(
-            model="grok-beta",
-            messages=messages
-        )
-        
-        # ✅ Chat 객체 파싱 (v1.5.0 표준)
-        # 디버그 한 번만 (실행 후 삭제 가능)
-        print("Response type:", type(response).__name__)
-        # print("Response keys:", list(response.__dict__.keys())[:5])  # 필요 시 주석 해제
-        
-        # 안전 추출 (Chat.message.content → text)
+        messages = [{"content": [{"text": prompt}]}]
+        response = xai_client.chat.create(model="grok-beta", messages=messages)
+          
+        #  API 호출 성공 시 값을 덮어씌움
         if hasattr(response, 'message') and response.message:
             msg_content = response.message.content
             sentiment = msg_content[0]["text"].strip() if isinstance(msg_content, list) and len(msg_content) > 0 and "text" in msg_content[0] else str(msg_content).strip()
@@ -42,15 +26,13 @@ def main():
             content = response.content
             sentiment = content[0]["text"].strip() if isinstance(content, list) and "text" in content[0] else str(content).strip()
         else:
-            sentiment = str(response).strip()  # 최종 fallback
+            sentiment = str(response).strip()
         
         print(f"Grok Analysis Result: {sentiment}")
         
     except Exception as e:
         print(f"xAI Error: {e}")
-        import traceback
-        traceback.print_exc()
-
+        # 에러 나도 기본값 "Neutral" 유지
 
 
     print("\n--- Knowledge Graph: Neo4j Storage ---")
@@ -70,6 +52,7 @@ def main():
         with GraphDatabase.driver(neo4j_uri, auth=neo4j_auth) as driver:
             driver.verify_connectivity()
             with driver.session() as session:
+                # [확인] 이제 위에서 정의한 sentiment 변수가 들어갑니다.
                 result = session.run(cypher_query, sentiment=sentiment)
                 record = result.single()
                 if record:
@@ -89,13 +72,11 @@ def main():
     
     try:
         client_ollama = ollama.Client(host=ollama_host)
-        # Ollama는 system 역할을 잘 지원하지만, 문제 발생 시 여기도 user로 통일 가능
         response = client_ollama.chat(model=model_name, messages=[
             {'role': 'system', 'content': context},
             {'role': 'user', 'content': query},
         ])
         
-        # Ollama 응답 처리
         if 'message' in response:
             print(f"Ollama Recommendation:\n{response['message']['content']}")
         else:
