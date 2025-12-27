@@ -2,18 +2,15 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Python: Palantier 실행",
-            "type": "debugpy",
+            "name": "Python: Current File",
+            "type": "python",
             "request": "launch",
             "program": "${file}",
             "console": "integratedTerminal",
             "justMyCode": true,
-            // 핵심: 실행 시 무조건 pal 파이썬 사용
-            "python": "/home/samchunghwang/anaconda3/envs/pal/bin/python",
-            "env": {
-                "PYTHONPATH": "${workspaceFolder}",
-                "XAI_API_KEY": "${env:XAI_API_KEY}"
-            }
+            // 아래 두 줄을 추가/확인하세요
+            "envFile": "${workspaceFolder}/.env",
+            "cwd": "${workspaceFolder}"
         }
     ]
 }

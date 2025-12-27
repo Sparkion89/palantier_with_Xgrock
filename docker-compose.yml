@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  # [1] 지식 그래프 데이터베이스
+  neo4j:
+    image: neo4j:5.18.0-enterprise
+    container_name: palantier-neo4j
+    ports:
+      - "7474:7474" # Browser
+      - "7687:7687" # Bolt
+    environment:
+      - NEO4J_ACCEPT_LICENSE_AGREEMENT=yes
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD} # .env 파일 참조
+      - NEO4J_PLUGINS=["apoc", "graph-data-science"]
+      # 메모리 최적화 (시스템 사양에 맞춰 조정 필요)
+      - NEO4J_server_memory_heap_initial__size=2G
+      - NEO4J_server_memory_heap_max__size=4G
+    volumes:
+      - ./data/neo4j/data:/data        # [수정] 하이픈 뒤 공백 추가
+      - ./data/neo4j/plugins:/plugins  # [수정] 하이픈 뒤 공백 추가
+    networks:
+      - palantier-net
+    healthcheck: # Neo4j가 준비되었는지 확인
+      # [수정] 구체적인 테스트 커맨드 추가 (HTTP 응답 확인)
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider localhost:7474 || exit 1"]
+      interval: 10s
+      retries: 5
+
+  # [2] 로컬 LLM 추론 엔진
+  ollama:
+    image: ollama/ollama:latest
+    container_name: palantier-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ./data/ollama:/root/.ollama    # [수정] 하이픈 뒤 공백 추가
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all # 모든 GPU 사용
+              capabilities: [gpu]
+    networks:
+      - palantier-net
+
+  # [3] 파이썬 제어 애플리케이션
+  app:
+    build: .                           # [수정] 콜론 뒤 공백 추가
+    container_name: palantier-app
+    env_file: .env                     # [수정] 콜론 뒤 공백 추가
+    volumes:
+      - ./src:/app/src                 # [수정] 하이픈 뒤 공백 추가
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    networks:
+      - palantier-net
+    command: tail -f /dev/null # 컨테이너가 바로 종료되지 않도록 대기
+
+networks:
+  palantier-net:
+    driver: bridge

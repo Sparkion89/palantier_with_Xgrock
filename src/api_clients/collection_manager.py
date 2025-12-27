@@ -1,112 +1,126 @@
 import os
 import sys
 from pathlib import Path
-from typing import Optional
-from dotenv import load_dotenv  # .env 파일 로드용 라이브러리
+from typing import Optional, List
+from dotenv import load_dotenv
 
-# 0. .env 파일 로드 (가장 먼저 실행)
-# 현재 디렉토리 또는 상위 디렉토리의 .env 파일을 찾아 환경 변수로 설정합니다.
+# 0. 환경 변수 로드
 load_dotenv()
 
-# xai_sdk가 설치되어 있다고 가정합니다.
+print("\n" + "="*60)
+print(">>> [시스템] xAI 리소스 매니저 (v7.0) <<<")
+print(">>> 방식: 파일 업로드 & 컬렉션 생성 (개별 수행)")
+print("="*60 + "\n")
+
 try:
     from xai_sdk import Client
 except ImportError:
-    print("오류: 'xai_sdk' 패키지가 설치되지 않았습니다. pip install xai-sdk 등을 통해 설치해주세요.")
+    print("오류: 'xai_sdk' 패키지가 설치되지 않았습니다.")
     sys.exit(1)
 
-def get_client(api_key: Optional[str] = None) -> Client:
+def get_client() -> Client:
     """
-    xAI 클라이언트 인스턴스를 생성하여 반환합니다.
-    API 키는 인자로 받거나, .env 파일에서 로드된 환경 변수(XAI_API_KEY)를 사용합니다.
+    xAI 클라이언트 인스턴스 생성 (Dual Key 적용)
     """
-    # 1순위: 인자로 전달된 키, 2순위: .env 또는 환경변수의 키
-    key = api_key or os.getenv("XAI_API_KEY")
+    std_key = os.getenv("XAI_API_KEY")         # xai-...
+    mgmt_key = os.getenv("XAI_MANAGEMENT_KEY") # xai-token-...
+
+    if not std_key:
+        raise ValueError("오류: .env 파일에 'XAI_API_KEY'가 없습니다.")
     
-    if not key:
-        raise ValueError(
-            "API Key가 설정되지 않았습니다. "
-            ".env 파일에 'XAI_API_KEY'를 정의하거나 환경 변수를 설정하세요."
-        )
-    return Client(api_key=key)
+    # 관리자 키가 없으면 경고 후 일반 키 사용
+    if not mgmt_key:
+        print("[경고] XAI_MANAGEMENT_KEY가 없습니다. 컬렉션 생성 시 권한 오류 가능성이 있습니다.")
+        mgmt_key = std_key
 
-def create_collection(client: Client, name: str) -> str:
-    """
-    새로운 컬렉션을 생성하고 ID를 반환합니다.
-    """
-    try:
-        collection = client.collections.create(name=name)
-        print(f"[Info] Collection Created: {name} (ID: {collection.id})")
-        return collection.id
-    except Exception as e:
-        print(f"[Error] 컬렉션 생성 실패: {e}")
-        raise
+    return Client(
+        api_key=std_key.strip(),
+        management_api_key=mgmt_key.strip()
+    )
 
-def upload_document(client: Client, collection_id: str, file_path: str, doc_name: Optional[str] = None) -> str:
+def upload_file_only(client: Client, file_path: str) -> str:
     """
-    지정된 컬렉션에 파일을 업로드합니다.
+    [1단계] 파일을 업로드하여 File ID를 확보합니다.
     """
     path = Path(file_path)
-    
     if not path.exists():
         raise FileNotFoundError(f"파일을 찾을 수 없습니다: {file_path}")
 
-    final_doc_name = doc_name or path.name
-    
     try:
+        print(f"[1단계] 파일 서버 업로드 시작: {path.name}")
         with open(path, "rb") as f:
-            document = client.collections.upload_document(
-                collection_id=collection_id,
-                name=final_doc_name,
-                data=f.read(),
-                content_type="application/pdf"
-            )
-        print(f"[Info] Document Uploaded: {final_doc_name} (ID: {document.id})")
-        return document.id
+            file_obj = client.files.upload(file=f)
+        
+        print(f"[성공] 파일 업로드 완료 (File ID: {file_obj.id})")
+        return file_obj.id
     except Exception as e:
-        print(f"[Error] 파일 업로드 실패: {e}")
+        print(f"[오류] 파일 업로드 실패: {e}")
         raise
 
-def setup_collection_workflow(file_path: str, collection_name: str = "Tesla_Analysis_Docs"):
+def create_empty_collection(client: Client, name: str) -> str:
     """
-    전체 워크플로우를 실행하는 헬퍼 함수 (생성 -> 업로드)
+    [2단계] 컬렉션(Vector DB Schema)을 생성합니다.
+    *주의: 현재 SDK 버전의 create 함수는 file_ids 인자를 지원하지 않으므로,
+           빈 컬렉션을 먼저 생성합니다.
+    """
+    try:
+        print(f"[2단계] 컬렉션 생성 시도: {name}")
+        
+        # [수정] file_ids 인자를 제거했습니다. (정의에 없음)
+        collection = client.collections.create(
+            name=name
+        )
+        
+        print(f"[성공] 컬렉션 생성 완료 (ID: {collection.collection_id})")
+        return collection.collection_id
+        
+    except TypeError as te:
+        print(f"[오류] 함수 인자 오류: {te}")
+        raise
+    except Exception as e:
+        print(f"[오류] 컬렉션 생성 실패: {e}")
+        raise
+
+def setup_resources(file_path: str, collection_name: str):
+    """
+    전체 실행 로직: 파일 업로드 -> 컬렉션 생성 -> 정보 요약
     """
     client = get_client()
     
-    # 1. 컬렉션 생성
-    collection_id = create_collection(client, collection_name)
+    # 1. 파일 업로드
+    file_id = upload_file_only(client, file_path)
     
-    # 2. 파일 업로드
-    upload_document(client, collection_id, file_path)
+    # 2. 컬렉션 생성 (나중을 위해 틀을 만들어 둠)
+    col_id = create_empty_collection(client, collection_name)
     
-    return collection_id
+    return file_id, col_id
 
 # ---------------------------------------------------------
-# 실행 부
+# 실행 (Main)
 # ---------------------------------------------------------
 if __name__ == "__main__":
-    # 테스트 파일 경로 설정
-    TEST_FILE_PATH = "data/raw_documents/tesla_10k.pdf"
-    
-    # 테스트용 더미 파일 생성 로직 (파일이 없을 경우)
-    if not os.path.exists(TEST_FILE_PATH):
-        print(f"[Alert] 테스트 파일이 {TEST_FILE_PATH}에 없습니다.")
-        os.makedirs(os.path.dirname(TEST_FILE_PATH), exist_ok=True)
-        with open(TEST_FILE_PATH, "wb") as f:
-            f.write(b"%PDF-1.4 dummy content")
-        print(f"[Info] 테스트를 위해 더미 파일을 생성했습니다: {TEST_FILE_PATH}")
+    TEST_FILE = "data/raw_documents/tesla_10k.pdf"
+    COLLECTION_NAME = "Tesla_Analysis_Collection_v7"
+
+    # 더미 파일 생성
+    if not os.path.exists(TEST_FILE):
+        os.makedirs(os.path.dirname(TEST_FILE), exist_ok=True)
+        with open(TEST_FILE, "wb") as f:
+            f.write(b"%PDF-1.4 [Dummy Content]")
 
     try:
         print("--- 워크플로우 시작 ---")
-        # 여기서 .env 파일에 XAI_API_KEY가 올바르게 들어있다면 자동으로 인식됩니다.
-        col_id = setup_collection_workflow(
-            file_path=TEST_FILE_PATH,
-            collection_name="My_Test_Collection_Env"
-        )
-        print(f"--- 워크플로우 완료. Collection ID: {col_id} ---")
-
-    except ValueError as ve:
-        print(f"\n[설정 오류] {ve}")
-        print("팁: 프로젝트 루트 디렉토리에 .env 파일을 생성하고 'XAI_API_KEY=your_key'를 입력했는지 확인하세요.")
+        
+        fid, cid = setup_resources(TEST_FILE, COLLECTION_NAME)
+        
+        print("\n" + "="*50)
+        print(">>> [자산 준비 완료] 나중을 위한 리소스가 생성되었습니다.")
+        print(f"1. File ID       : {fid}")
+        print(f"2. Collection ID : {cid}")
+        print("="*50)
+        print("참고: 현재 SDK 버전에서는 컬렉션 생성 시 파일을 자동 연결하지 않습니다.")
+        print("      분석 시에는 위 'File ID'를 직접 사용하거나,")
+        print("      추후 SDK 업데이트 시 컬렉션에 데이터를 삽입(Insert)하면 됩니다.")
+        
     except Exception as e:
-        print(f"\n[실행 중단] 오류가 발생했습니다: {e}")
+        print(f"\n[실행 중단] 오류 발생: {e}")
