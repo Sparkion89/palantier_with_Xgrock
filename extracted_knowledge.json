@@ -1,0 +1,77 @@
+{
+  "source_document": "2024_semiconductor_report_v1.pdf",
+  "entities": [
+    {
+      "name": "SK하이닉스",
+      "type": "Company",
+      "description": "세계 HBM 시장 점유율 1위 기업, 엔비디아의 주요 공급사"
+    },
+    {
+      "name": "삼성전자",
+      "type": "Company",
+      "description": "세계 최대 메모리 반도체 기업, HBM 시장에서 SK하이닉스를 추격 중"
+    },
+    {
+      "name": "엔비디아",
+      "type": "Company",
+      "description": "AI 가속기(GPU) 시장의 절대 강자"
+    },
+    {
+      "name": "HBM3",
+      "type": "Technology",
+      "description": "4세대 고대역폭 메모리, AI 반도체의 핵심 부품"
+    },
+    {
+      "name": "H100",
+      "type": "Product",
+      "description": "엔비디아의 주력 AI 가속기 칩"
+    }
+  ],
+  "relationships": [
+    {
+      "source": "SK하이닉스",
+      "target": "엔비디아",
+      "relation_type": "SUPPLIES",
+      "properties": {
+        "item": "HBM3",
+        "status": "Exclusive/Main Supplier",
+        "contract_period": "2024-2025"
+      }
+    },
+    {
+      "source": "SK하이닉스",
+      "target": "HBM3",
+      "relation_type": "PRODUCES",
+      "properties": {
+        "yield_rate": "High",
+        "volume": "Mass Production"
+      }
+    },
+    {
+      "source": "삼성전자",
+      "target": "SK하이닉스",
+      "relation_type": "COMPETES_WITH",
+      "properties": {
+        "market": "HBM Market",
+        "strategy": "Aggressive Investment"
+      }
+    },
+    {
+      "source": "삼성전자",
+      "target": "엔비디아",
+      "relation_type": "SEEKS_TO_SUPPLY",
+      "properties": {
+        "qualification_test": "Ongoing",
+        "target_product": "HBM3E"
+      }
+    },
+    {
+      "source": "HBM3",
+      "target": "H100",
+      "relation_type": "IS_COMPONENT_OF",
+      "properties": {
+        "importance": "Critical"
+      }
+    }
+  ]
+}
