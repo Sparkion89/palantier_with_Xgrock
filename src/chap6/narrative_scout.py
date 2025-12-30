@@ -48,7 +48,7 @@ class NarrativeScout:
             # Grok-4 모델과 x_search 도구를 결합하여 실시간 데이터 접근 
             # grok-beta 또는 grok-4-1-fast 모델 사용 권장 [7]
             chat = self.client.chat.create(
-                model="grok-3", 
+                model="grok-4", 
                 tools=[x_search(
                     # 이미지 이해 기능은 토큰 비용 절감을 위해 비활성화 가능 [12]
                     enable_image_understanding=False 
