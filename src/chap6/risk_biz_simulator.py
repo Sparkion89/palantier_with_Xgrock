@@ -1,4 +1,9 @@
 #chap6/risk_biz_simulator.py
+import os
+from dotenv import load_dotenv
+
+# 환경 변수 로드
+load_dotenv()
 from neo4j import GraphDatabase
 
 class RiskVizSimulator:
@@ -8,24 +13,24 @@ class RiskVizSimulator:
     def __init__(self, uri, auth):
         self.driver = GraphDatabase.driver(uri, auth=auth)
         
-    def setup_scenario(self):5
-            """
-            기본 공급망 시나리오 데이터를 Neo4j에 생성합니다.
-            """
-            # 기존 데이터 클리어 (선택 사항)
-            self.driver.execute_query("MATCH (n) DETACH DELETE n")
+    def setup_scenario(self):
+        """
+        기본 공급망 시나리오 데이터를 Neo4j에 생성합니다.
+        """
+        # 기존 데이터 클리어 (선택 사항)
+        self.driver.execute_query("MATCH (n) DETACH DELETE n")
 
-            # 관계 타입(:SUPPLIES)을 명시하여 생성
-            query = """
-                CREATE (samsung:Company {name: 'Samsung Electronics', ticker: '005930', risk_exposure: 0.0})
-                CREATE (supplier_a:Company {name: 'Supplier A', role: 'Tier 1', risk_exposure: 0.0})
-                CREATE (supplier_b:Company {name: 'Supplier B', role: 'Tier 2', risk_exposure: 0.0})
-                
-                CREATE (supplier_a)-[:SUPPLIES]->(samsung)
-                CREATE (supplier_b)-[:SUPPLIES]->(supplier_a)
-            """
-            self.driver.execute_query(query)
-            print("✅ 시나리오 데이터 생성 완료")
+        # 관계 타입(:SUPPLIES)을 명시하여 생성
+        query = """
+            CREATE (samsung:Company {name: 'Samsung Electronics', ticker: '005930', risk_exposure: 0.0})
+            CREATE (supplier_a:Company {name: 'Supplier A', role: 'Tier 1', risk_exposure: 0.0})
+            CREATE (supplier_b:Company {name: 'Supplier B', role: 'Tier 2', risk_exposure: 0.0})
+            
+            CREATE (supplier_a)-[:SUPPLIES]->(samsung)
+            CREATE (supplier_b)-[:SUPPLIES]->(supplier_a)
+        """
+        self.driver.execute_query(query)
+        print("✅ 시나리오 데이터 생성 완료")
         
 
     def run_propagation_algo(self):
@@ -58,6 +63,6 @@ class RiskVizSimulator:
 
 if __name__ == "__main__":
     # 로컬 Neo4j 접속 정보 (환경에 맞게 수정)
-    simulator = RiskVizSimulator("bolt://spark:7687", ("neo4j", "my_secure_password_123!"))
+    simulator = RiskVizSimulator(os.getenv("NEO4J_URI"), (os.getenv("NEO4J_USERNAME"), os.getenv("NEO4J_PASSWORD")))
     simulator.setup_scenario()
     simulator.run_propagation_algo()
