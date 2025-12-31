@@ -8,7 +8,7 @@ class RiskVizSimulator:
     def __init__(self, uri, auth):
         self.driver = GraphDatabase.driver(uri, auth=auth)
         
-    def setup_scenario(self):
+    def setup_scenario(self):5
             """
             기본 공급망 시나리오 데이터를 Neo4j에 생성합니다.
             """

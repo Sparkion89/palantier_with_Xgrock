@@ -104,7 +104,7 @@ if __name__ == "__main__":
     scout = NarrativeScout()
     
     # 시나리오: 최근 반도체 공급망 이슈 검색
-    target_query = "HBM supply chain shortage"
+    target_query = "TSLA supply chain"#"HBM supply chain shortage"
     
     result = scout.scan_market_sentiment(target_query)
     

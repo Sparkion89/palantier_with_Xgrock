@@ -18,6 +18,7 @@ services:
     volumes:
       - ./data/neo4j/data:/data        # [수정] 하이픈 뒤 공백 추가
       - ./data/neo4j/plugins:/plugins  # [수정] 하이픈 뒤 공백 추가
+      - ./neo4j.license:/var/lib/neo4j/licenses/neo4j.license
     networks:
       - palantier-net
     healthcheck: # Neo4j가 준비되었는지 확인

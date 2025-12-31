@@ -11,4 +11,4 @@ data/
 
 # 환경변수 파일 (API 키 등이 있을 경우 필수 제외)
 .env
-
+neo4j.license 

@@ -1,7 +1,11 @@
-
+import os
 import numpy as np
 from neo4j import GraphDatabase
 from datetime import datetime, timedelta
+from dotenv import load_dotenv
+
+# 환경 변수 로드
+load_dotenv()
 
 class ViralMetricEngine:
     """
@@ -100,7 +104,7 @@ class ViralMetricEngine:
 # ---------------------------------------------------------
 if __name__ == "__main__":
     # DB 연결 정보 설정 (환경 변수 사용 권장)
-    engine = ViralMetricEngine("bolt://localhost:7687", "neo4j", "password")
+    engine = ViralMetricEngine(os.getenv("NEO4J_URI"), os.getenv("NEO4J_USERNAME"), os.getenv("NEO4J_PASSWORD"))
     
     # 예: 테슬라 배터리 화재 관련 내러티브 ID 분석
     # 실제로는 모든 활성 내러티브에 대해 루프를 돌며 실행
