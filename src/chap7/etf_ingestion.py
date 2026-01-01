@@ -7,56 +7,174 @@ import numpy as np
 from datetime import datetime, timedelta
 
 # xAI SDK 적용 (GrokClient 대체)
-# Reference: narrative_scout.py pattern
-from xai_sdk import Client
-from xai_sdk.chat import user, system
-from dotenv import load_dotenv
-
-# 환경 변수 로드
-load_dotenv()
+try:
+    from xai_sdk import Client
+    from xai_sdk.chat import user, system
+except ImportError:
+    # SDK가 없는 경우를 대비한 Mock 클래스
+    class Client:
+        def __init__(self, api_key=None): pass
+        class chat:
+            @staticmethod
+            def create(model): return MockChat()
+    class MockChat:
+        def append(self, x): pass
+        def sample(self): return type('obj', (object,), {'content': '[]'})
+    def user(x): return x
+    def system(x): return x
 
 class ETFScoutAgent:
     def __init__(self):
         # xAI 클라이언트 초기화
-        # 실제 환경에서는 환경변수 XAI_API_KEY가 설정되어 있어야 합니다.
-        api_key = os.getenv("XAI_API_KEY")
+        api_key = os.getenv("XAI_API_KEY", "")
         self.client = Client(api_key=api_key)
         
-        # FIXED: Added a list of tickers (inferred from your leverage_map)
-        self.etf_list = ['SOXL', 'TQQQ', 'SOXS', 'SQQQ'] # 감시 대상 ETF
+        self.etf_list = ['SOXL', 'TQQQ', 'SOXS', 'SQQQ'] 
+        
+        # 캐시 파일 설정
+        self.cache_file = "etf_shares_history.json"
+        print(f"📂 ETF 데이터 캐시 파일 위치: {os.path.abspath(self.cache_file)}")
+
+    def set_manual_shares_history(self, ticker: str, shares: float):
+        """
+        테스트용: 사용자가 직접 과거 주식 수를 설정
+        """
+        self._update_shares_cache(ticker, shares)
+        print(f"✅ [{ticker}] 초기 주식 수가 수동으로 설정되었습니다: {shares:,.0f}")
+
+    def _fetch_shares_outstanding(self, etf_ticker_obj) -> float:
+        """
+        [강화됨] 발행 주식 수를 가져오기 위해 4단계 전략을 사용합니다.
+        """
+        ticker_symbol = etf_ticker_obj.ticker
+        print(f"🔍 [{ticker_symbol}] 주식 수 조회 시도 중...")
+
+        # ---------------------------------------------------------
+        # [전략 1] get_shares_full() 히스토리 데이터 조회 (가장 강력함)
+        # ---------------------------------------------------------
+        try:
+            # 최근 1개월 간의 주식 수 변동 내역을 가져옴
+            shares_history = etf_ticker_obj.get_shares_full(start=(datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d'))
+            if shares_history is not None and not shares_history.empty:
+                latest_shares = shares_history.iloc[-1] # 가장 최근 값
+                if latest_shares > 0:
+                    print(f"   Found via get_shares_full() history: {latest_shares:,.0f}")
+                    return float(latest_shares)
+        except Exception as e:
+            print(f"   DEBUG: get_shares_full failed: {e}")
+
+        # ---------------------------------------------------------
+        # [전략 2] fast_info 직접 조회
+        # ---------------------------------------------------------
+        try:
+            if hasattr(etf_ticker_obj, 'fast_info'):
+                fast_info = etf_ticker_obj.fast_info
+                val = getattr(fast_info, 'shares_outstanding', 0)
+                if val and val > 0:
+                    print(f"   Found in fast_info['shares_outstanding']: {val:,.0f}")
+                    return float(val)
+        except Exception:
+            pass
+
+        # ---------------------------------------------------------
+        # [전략 3] 시가총액(Market Cap) / 현재가 역산
+        # ---------------------------------------------------------
+        try:
+            mkt_cap = 0
+            last_price = 0
+            
+            # fast_info 우선 확인
+            if hasattr(etf_ticker_obj, 'fast_info'):
+                mkt_cap = getattr(etf_ticker_obj.fast_info, 'market_cap', 0) or 0
+                last_price = getattr(etf_ticker_obj.fast_info, 'last_price', 0) or 0
+
+            # 없으면 일반 info 확인
+            if mkt_cap == 0:
+                info = etf_ticker_obj.info
+                mkt_cap = info.get('marketCap', 0)
+                last_price = info.get('regularMarketPrice', 0) or info.get('previousClose', 0)
+
+            if mkt_cap > 0 and last_price > 0:
+                shares = mkt_cap / last_price
+                print(f"   💡 Calculated from MarketCap ({mkt_cap:,.0f} / {last_price}): {shares:,.0f}")
+                return float(shares)
+        except Exception:
+            pass
+
+        # ---------------------------------------------------------
+        # [전략 4] 순자산(Total Assets) / NAV 역산 (ETF 특화)
+        # ---------------------------------------------------------
+        try:
+            info = etf_ticker_obj.info
+            total_assets = info.get('totalAssets', 0)
+            nav_price = info.get('navPrice', 0) or info.get('regularMarketPrice', 0)
+
+            if total_assets > 0 and nav_price > 0:
+                shares = total_assets / nav_price
+                print(f"   💡 Calculated from TotalAssets ({total_assets:,.0f} / {nav_price}): {shares:,.0f}")
+                return float(shares)
+        except Exception:
+            pass
+
+        # ---------------------------------------------------------
+        # [전략 5] 최후의 수단: info 딕셔너리 직접 탐색
+        # ---------------------------------------------------------
+        try:
+            info = etf_ticker_obj.info
+            shares = info.get('sharesOutstanding', 0) or info.get('impliedSharesOutstanding', 0)
+            if shares > 0:
+                print(f"   Found in info dict: {shares:,.0f}")
+                return float(shares)
+        except Exception:
+            pass
+
+        print(f"   ⚠️ Warning: {ticker_symbol}의 주식 수를 모든 소스에서 찾을 수 없습니다.")
+        return 0.0
 
     def estimate_daily_flow(self, ticker: str) -> float:
         """
-       
         AUM 변화와 수익률을 이용해 순자금 유출입(Net Flow)을 역산합니다.
-        Formula: Flow = AUM_t - (AUM_{t-1} * (1 + Return_t))
-        참고: 
         """
         try:
             etf = yf.Ticker(ticker)
-            hist = etf.history(period="2d")
+            
+            # 주가 데이터 가져오기 (최소 2일치 필요)
+            hist = etf.history(period="5d") # 안전하게 5일치 요청
             
             if len(hist) < 2:
+                print(f"❌ {ticker}의 최근 가격 데이터를 가져올 수 없습니다.")
                 return 0.0
-                
-            # 전일 대비 주가 수익률
-            price_return = (hist['Close'].iloc[-1] - hist['Close'].iloc[-0]) / hist['Close'].iloc[-0]
             
-            # 실제 AUM 데이터는 yfinance에서 실시간 제공이 안 될 수 있으므로,
-            # 발행 주식 수(Shares Outstanding) 변화를 추적하는 것이 더 정확합니다.
-            # Flow ≈ ΔShares * NAV
-        
-            shares_today = etf.info.get('sharesOutstanding', 0)
-            # 전일 발행 주식 수는 별도 DB나 캐시에서 가져와야 함 (여기서는 가정)
+            # 현재 주식 수 조회 (개선된 함수 사용)
+            shares_today = self._fetch_shares_outstanding(etf)
+
+            # 저장된 전일 발행 주식 수 가져오기
             shares_prev = self.get_cached_shares(ticker) 
             
-            nav = hist['Close'].iloc[-1] # 근사치로 종가 사용
+            # 현재 가격 (종가 기준)
+            nav = hist['Close'].iloc[-1]
             
-            # Prevent calculation if shares data is missing
-            if shares_today == 0 or shares_prev == 0:
+            # 현재 데이터를 못 가져오면 0 리턴
+            if shares_today == 0:
                 return 0.0
 
-            flow = (shares_today - shares_prev) * nav
+            # [최초 실행 처리] 이전 데이터가 없는 경우
+            if shares_prev == 0:
+                print(f"⚠️ [{ticker}] 최초 실행 감지: 비교할 과거 데이터가 없습니다.")
+                print(f"   현재 주식 수({shares_today:,.0f})를 기준점으로 저장합니다.")
+                self._update_shares_cache(ticker, shares_today)
+                return 0.0
+
+            # [Flow 계산]
+            # (오늘 주식 수 - 어제 주식 수) * 오늘 가격
+            diff_shares = shares_today - shares_prev
+            flow = diff_shares * nav
+            
+            if diff_shares != 0:
+                 print(f"   📉 주식 수 변동 감지: {diff_shares:+,.0f}주 (Flow: ${flow:,.2f})")
+            
+            # [최신 상태 업데이트]
+            self._update_shares_cache(ticker, shares_today)
             
             return flow
         except Exception as e:
@@ -64,95 +182,71 @@ class ETFScoutAgent:
             return 0.0
 
     def get_cached_shares(self, ticker):
-        """
-        Mock method to retrieve previous day's shares outstanding.
-        In production, this would query a database.
-        """
-        # Placeholder logic: return current shares (assuming no change) or a fixed number for testing
+        if not os.path.exists(self.cache_file):
+            return 0  
         try:
-             etf = yf.Ticker(ticker)
-             return etf.info.get('sharesOutstanding', 0)
-        except:
-             return 0
-
-    def parse_holdings_with_llm(self, file_path: str):
-        """
-        운용사 홈페이지에서 다운로드한 난해한 PCF(PDF/Excel) 파일을
-        Grok에게 주어 구조화된 JSON으로 변환합니다.
-        """
-        system_prompt = """
-        당신은 금융 데이터 엔지니어입니다. 
-        제공된 ETF 포트폴리오 데이터에서 'Ticker', 'Share Amount', 'Weight' 컬럼을 식별하여
-        JSON 리스트 포맷으로 추출하십시오.
-        알 수 없는 티커는 'UNKNOWN'으로 표기하고, 비중은 소수점(0.05) 형태로 변환하십시오.
-        결과는 오직 JSON 포맷으로만 반환하십시오.
-        """
-        
-        try:
-            # Grok-4 모델 사용 (vision 기능이 필요하다면 모델 변경 및 이미지/파일 처리 로직 추가 필요)
-            # 여기서는 파일 경로를 텍스트로 전달하거나, 파일 내용을 읽어서 전달한다고 가정합니다.
-            chat = self.client.chat.create(model="grok-4")
-            
-            chat.append(system(system_prompt))
-            # 실제로는 여기서 파일을 읽어들이거나 Vision API에 맞게 데이터를 인코딩해야 합니다.
-            # 예시를 위해 파일 경로를 텍스트로 넘깁니다.
-            chat.append(user(f"다음 파일을 처리해 주세요: {file_path}"))
-            
-            # 응답 생성
-            response = chat.sample()
-            
-            if hasattr(response, 'content'):
-                return self._parse_json_response(response.content)
-            else:
-                print("⚠️ 응답에 내용이 없습니다.")
-                return []
-                
+            with open(self.cache_file, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                return data.get(ticker, {}).get('shares', 0)
         except Exception as e:
-            print(f"❌ Grok 문서 처리 실패: {e}")
-            return []
+            print(f"캐시 읽기 실패: {e}")
+            return 0
 
-    def _parse_json_response(self, content: str):
-        """
-        LLM의 응답 텍스트에서 JSON 블록을 찾아 파싱하고 오류를 처리합니다.
-        (Reference: narrative_scout.py)
-        """
-        try:
-            # 마크다운 코드 블록(```json... ```) 제거 등 전처리 수행
-            clean_content = content.replace("```json", "").replace("```", "").strip()
-            return json.loads(clean_content)
-        except json.JSONDecodeError as e:
-            print(f"⚠️ JSON 파싱 오류: {e}")
-            return []
+    def _update_shares_cache(self, ticker, shares):
+        data = {}
+        if os.path.exists(self.cache_file):
+            try:
+                with open(self.cache_file, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+            except:
+                pass 
+
+        data[ticker] = {
+            'shares': shares,
+            'updated_at': datetime.now().isoformat()
+        }
+
+        with open(self.cache_file, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=4)            
 
     def get_etf_data_package(self, ticker):
-        """
-        전체 데이터 패키징
-        """
         flow = self.estimate_daily_flow(ticker)
-        # 실제로는 여기서 운용사 사이트 크롤링 -> 다운로드 -> LLM 파싱 과정이 들어갑니다.
-        # 데모를 위해 yfinance의 top holdings 사용
-        etf = yf.Ticker(ticker)
-        
-        # FIXED: Completed the assignment line. 
-        # yfinance typically doesn't give full holdings easily, using empty list as placeholder
-        holdings = [] 
-        
-        # yfinance는 상위 10개만 제공하는 한계가 있음 -> 실제 구현 시 PCF 파싱 필수
-        # 여기서는 데이터 구조 예시만 보여줌
         return {
             "ticker": ticker,
             "flow": flow,
-            "holdings": holdings,
-            "leverage": self.get_leverage_ratio(ticker) # 별도 메타데이터 관리 필요
+            "leverage": self.get_leverage_ratio(ticker)
         }
 
     def get_leverage_ratio(self, ticker):
-        # 레버리지 ETF 딕셔너리 (실제로는 DB 관리)
         leverage_map = {'SOXL': 3, 'TQQQ': 3, 'SOXS': -3, 'SQQQ': -3}
         return leverage_map.get(ticker, 1)
 
 # 실행 예시
 if __name__ == "__main__":
     scout = ETFScoutAgent()
-    data = scout.get_etf_data_package('SOXL')
-    print(f"Estimated Flow for SOXL: ${data['flow']:,.2f}")
+    target_ticker = 'SOXL'
+    
+    print(f"\n--- [{target_ticker}] 데이터 수집 시작 ---")
+    
+    # 1. 일반적인 데이터 조회 시도
+    data = scout.get_etf_data_package(target_ticker)
+    
+    # 2. Flow가 0이라면 (최초 실행이거나 에러) 테스트 모드 진입
+    if data['flow'] == 0.0:
+        print("\n[INFO] Flow가 0입니다. (최초 실행이거나 변동 없음)")
+        
+        # 캐시된 값(방금 저장된 값) 확인
+        current_cached = scout.get_cached_shares(target_ticker)
+        
+        if current_cached > 0:
+            # 시뮬레이션: 어제 주식 수가 오늘보다 50만 주 적었다고 가정
+            fake_prev_shares = current_cached - 500000 
+            
+            print(f"\n🧪 [TEST SCENARIO] Flow 계산 테스트를 위해 과거 데이터를 조작합니다.")
+            scout.set_manual_shares_history(target_ticker, fake_prev_shares)
+            
+            # 다시 계산 시도
+            print("\n🔄 재계산 중 (가상 데이터 적용)...")
+            data = scout.get_etf_data_package(target_ticker)
+
+    print(f"\n최종 결과 - Estimated Flow for {target_ticker}: ${data['flow']:,.2f}")
