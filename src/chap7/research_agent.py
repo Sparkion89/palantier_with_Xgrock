@@ -1,4 +1,4 @@
-
+# chap7/research_agent.h
 import os
 from typing import TypedDict, List, Annotated, Literal
 from langgraph.graph import StateGraph, END
@@ -6,33 +6,76 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from neo4j import GraphDatabase
 from xai_sdk import Client  # Grok API Client
+from langchain_community.graphs import Neo4jGraph  # 추가: 그래프 스키마 로드 및 쿼리 실행용
+from dotenv import load_dotenv
+
+# 환경 변수 로드
+load_dotenv()
 
 # 1. 환경 설정 및 도구 초기화
 NEO4J_URI = os.getenv("NEO4J_URI")
-NEO4J_AUTH = (os.getenv("NEO4J_USER"), os.getenv("NEO4J_PASSWORD"))
 XAI_API_KEY = os.getenv("XAI_API_KEY")
-
+NEO4J_USER = os.getenv("NEO4J_USER")
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")
 # Reasoning용 메인 LLM (복잡한 추론을 위해 GPT-4 Turbo 사용)
 llm = ChatOpenAI(model="gpt-4-turbo", temperature=0) 
 # Web Search용 Grok 클라이언트
 grok_client = Client(api_key=XAI_API_KEY) 
-
-# Neo4j 도구 정의 (GraphRAG)
-def query_graph_db(query: str):
+# Neo4j 연결 초기화 (스키마 정보를 가져오기 위해 Neo4jGraph 사용)
+# refresh_schema=False로 설정하여 매번 스키마를 다시 읽는 오버헤드 방지 (필요시 True)
+graph = Neo4jGraph(
+    url=NEO4J_URI, 
+    username=NEO4J_USER, 
+    password=NEO4J_PASSWORD
+)
+# Neo4j 도구 정의 (Text2Cypher 구현)
+def query_graph_db(natural_language_query: str):
     """
-    Neo4j 그래프 데이터베이스에서 Cypher 쿼리를 실행하여 관계 데이터를 조회합니다.
+    자연어 질문을 입력받아 LLM을 통해 Cypher 쿼리로 변환하고, 
+    Neo4j 그래프 데이터베이스에서 실행하여 결과를 반환합니다.
     """
-    driver = GraphDatabase.driver(NEO4J_URI, auth=NEO4J_AUTH)
     try:
-        with driver.session() as session:
-            # 실제 구현 시에는 LLM을 통해 자연어를 Cypher로 변환하는 'Text2Cypher' 로직이 포함되어야 함
-            # 여기서는 예시를 위해 직접 실행한다고 가정
-            result = session.run(query) 
-            return [record.data() for record in result]
+        # 1. 그래프 스키마 가져오기 (LLM이 올바른 쿼리를 짜기 위해 필수)
+        graph.refresh_schema()
+        schema = graph.get_schema()
+
+        # 2. Text2Cypher 프롬프트 구성
+        # 스키마 정보와 사용자 질문을 결합하여 정확한 Cypher 쿼리 생성을 유도
+        prompt = f"""
+        Task: Generate a Cypher statement to query a Neo4j graph database.
+        Instructions:
+        - Use only the provided relationship types and properties in the schema.
+        - Do not include any explanations or apologies in your responses.
+        - Do not include any markdown formatting (like ```cypher).
+        - The query should be optimized for information retrieval.
+        
+        Schema:
+        {schema}
+        
+        Question:
+        {natural_language_query}
+        
+        Cypher Query:
+        """
+        
+        # 3. LLM을 통해 Cypher 쿼리 생성
+        response = llm.invoke(prompt)
+        generated_cypher = response.content.replace("```cypher", "").replace("```", "").strip()
+        
+        print(f"   [Generated Cypher]: {generated_cypher}") # 디버깅용 출력
+
+        # 4. 쿼리 실행 (Neo4jGraph 객체 활용)
+        # 쿼리 오류 발생 시 에러 메시지 반환
+        result = graph.query(generated_cypher)
+        
+        # 결과가 비어있을 경우 처리
+        if not result:
+            return "No relevant relationships found in the knowledge graph."
+            
+        return result
+
     except Exception as e:
         return f"Graph Query Error: {str(e)}"
-    finally:
-        driver.close()
 
 # Grok 도구 정의 (Web Search)
 def query_grok_web(query: str):
@@ -43,7 +86,7 @@ def query_grok_web(query: str):
         # Grok의 실시간 검색 기능 활용 (x_search tool)
         # 실제 SDK 사용법에 맞춰 tools 파라미터 구성 필요
         response = grok_client.chat.create(
-            model="grok-beta", 
+            model="grok-4", 
             messages=[{"role": "user", "content": query}],
             tools=["web_search"] # 가상의 도구 설정, 실제 SDK 문서 참조
         )
@@ -185,7 +228,7 @@ app = workflow.compile()
 # 실행 예시
 initial_state = {
     "question": "최근 엔비디아의 HBM 공급망 이슈와 SK하이닉스 주가의 상관관계 및 리스크 요인 분석",
-    "context":,
+    "context":[],
     "iterations": 0,
     "needs_more_info": False
 }
