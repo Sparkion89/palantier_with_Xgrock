@@ -1,18 +1,25 @@
 
 services:
-  # [1] 지식 그래프 데이터베이스
+# [1] 지식 그래프 데이터베이스
   neo4j:
     image: neo4j:5.18.0-enterprise
     container_name: palantier-neo4j
     ports:
-      - "7474:7474" # Browser
-      - "7687:7687" # Bolt
+      - "7474:7474"
+      - "7687:7687"
     environment:
       - NEO4J_ACCEPT_LICENSE_AGREEMENT=yes
       - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD}
       - NEO4J_PLUGINS=["apoc", "graph-data-science"]
-      - NEO4J_server_memory_heap_initial__size=2G
-      - NEO4J_server_memory_heap_max__size=4G
+      
+      # [튜닝] 힙 메모리: 자바 객체 및 트랜잭션 처리용 (4G -> 8G)
+      - NEO4J_server_memory_heap_initial__size=16G
+      - NEO4J_server_memory_heap_max__size=16G
+      
+      # [튜닝] 페이지 캐시: 그래프 데이터를 메모리에 올려두는 공간 (신설 8G)
+      # 디스크를 읽지 않고 메모리에서 바로 그래프를 탐색하게 만듭니다.
+      - NEO4J_server_memory_pagecache_size=16G
+      
     volumes:
       - ./data/neo4j/data:/data
       - ./data/neo4j/plugins:/plugins
@@ -51,7 +58,7 @@ services:
       vllm serve casperhansen/deepseek-r1-distill-llama-70b-awq
       --dtype float16
       --quantization awq_marlin
-      --gpu-memory-utilization 0.90
+      --gpu-memory-utilization 0.70
       --max-model-len 32768
       --tensor-parallel-size 1
       --port 8000
