@@ -1,4 +1,3 @@
-# chap7/research_agent.h
 import os
 from typing import TypedDict, List, Annotated, Literal
 from langgraph.graph import StateGraph, END
@@ -6,7 +5,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from neo4j import GraphDatabase
 from xai_sdk import Client  # Grok API Client
-from langchain_community.graphs import Neo4jGraph  # 추가: 그래프 스키마 로드 및 쿼리 실행용
+# [수정됨] langchain_community 대신 langchain_neo4j 사용
+from langchain_neo4j import Neo4jGraph  
 from dotenv import load_dotenv
 
 # 환경 변수 로드
@@ -17,10 +17,13 @@ NEO4J_URI = os.getenv("NEO4J_URI")
 XAI_API_KEY = os.getenv("XAI_API_KEY")
 NEO4J_USER = os.getenv("NEO4J_USER")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")
+
 # Reasoning용 메인 LLM (복잡한 추론을 위해 GPT-4 Turbo 사용)
 llm = ChatOpenAI(model="gpt-4-turbo", temperature=0) 
+
 # Web Search용 Grok 클라이언트
 grok_client = Client(api_key=XAI_API_KEY) 
+
 # Neo4j 연결 초기화 (스키마 정보를 가져오기 위해 Neo4jGraph 사용)
 # refresh_schema=False로 설정하여 매번 스키마를 다시 읽는 오버헤드 방지 (필요시 True)
 graph = Neo4jGraph(
@@ -28,6 +31,7 @@ graph = Neo4jGraph(
     username=NEO4J_USER, 
     password=NEO4J_PASSWORD
 )
+
 # Neo4j 도구 정의 (Text2Cypher 구현)
 def query_graph_db(natural_language_query: str):
     """
@@ -60,6 +64,7 @@ def query_graph_db(natural_language_query: str):
         
         # 3. LLM을 통해 Cypher 쿼리 생성
         response = llm.invoke(prompt)
+        # Markdown backticks 제거 및 공백 정리
         generated_cypher = response.content.replace("```cypher", "").replace("```", "").strip()
         
         print(f"   [Generated Cypher]: {generated_cypher}") # 디버깅용 출력
@@ -83,14 +88,29 @@ def query_grok_web(query: str):
     xAI Grok API를 사용하여 실시간 웹 검색을 수행합니다.
     """
     try:
-        # Grok의 실시간 검색 기능 활용 (x_search tool)
-        # 실제 SDK 사용법에 맞춰 tools 파라미터 구성 필요
+        # Grok의 실시간 검색 기능 활용 (web_search tool)
         response = grok_client.chat.create(
-            model="grok-4", 
+            model="grok-beta", 
             messages=[{"role": "user", "content": query}],
-            tools=["web_search"] # 가상의 도구 설정, 실제 SDK 문서 참조
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "web_search",
+                        "description": "Search the web for current information",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "query": {"type": "string"}
+                            },
+                            "required": ["query"]
+                        }
+                    }
+                }
+            ]
         )
-        return response.choices.message.content
+        # Grok 응답 처리 (단순화된 예시)
+        return response.choices[0].message.content
     except Exception as e:
         return f"Grok Search Error: {str(e)}"
 
@@ -112,25 +132,26 @@ def research_node(state: ResearchState):
     question = state["question"]
     iteration = state["iterations"]
     
-    # 쿼리 라우팅 로직 (간소화됨)
-    # 실제로는 Router Agent가 판단해야 함
-    
     new_context = ""
     
     # 1. 구조적 관계 질문 -> Graph DB
-    if any(keyword in question for keyword in ["관계", "공급망", "지분", "영향"]):
-        cypher_query = f"MATCH (n)-[r]-(m) WHERE n.name CONTAINS '{question.split()}' RETURN n, r, m LIMIT 5"
-        graph_data = query_graph_db(cypher_query)
-        new_context += f"\n: {graph_data}"
+    # (주의: 이전 코드의 하드코딩된 MATCH 대신 query_graph_db 함수를 호출하여 LLM이 Cypher를 짜도록 함)
+    if any(keyword in question for keyword in ["관계", "공급망", "지분", "영향", "구조"]):
+        print("   -> Accessing Graph Database...")
+        # 자연어 질문을 그대로 전달
+        graph_data = query_graph_db(question)
+        new_context += f"\n[Graph Data]: {graph_data}"
         
     # 2. 최신/시의성 질문 -> Web Search (Grok)
-    if any(keyword in question for keyword in ["최근", "뉴스", "이슈", "현재"]):
+    if any(keyword in question for keyword in ["최근", "뉴스", "이슈", "현재", "동향"]):
+        print("   -> Accessing Web Search (Grok)...")
         web_data = query_grok_web(question)
-        new_context += f"\n: {web_data}"
+        new_context += f"\n[Web Data]: {web_data}"
     
-    # 3. 기본 -> 하이브리드
+    # 3. 기본 -> 하이브리드 (둘 다 해당 없거나 정보 부족 시)
     if not new_context:
-        new_context = f"\n[Hybrid]: {query_grok_web(question)}"
+        print("   -> Accessing Hybrid Search...")
+        new_context = f"\n[Hybrid Data]: {query_grok_web(question)}"
 
     current_context = state["context"] + [new_context]
         
@@ -179,7 +200,7 @@ def reviewer_node(state: ResearchState):
     만약 정보가 부족하거나 논리적 비약이 있다면 "NEEDS_REVISION"이라고 응답하고,
     충분하다면 "APPROVED"라고 응답하십시오.
     
-   :
+    Report:
     {answer}
     """
     
@@ -226,14 +247,15 @@ workflow.add_conditional_edges(
 app = workflow.compile()
 
 # 실행 예시
-initial_state = {
-    "question": "최근 엔비디아의 HBM 공급망 이슈와 SK하이닉스 주가의 상관관계 및 리스크 요인 분석",
-    "context":[],
-    "iterations": 0,
-    "needs_more_info": False
-}
+if __name__ == "__main__":
+    initial_state = {
+        "question": "최근 엔비디아의 HBM 공급망 이슈와 SK하이닉스 주가의 상관관계 및 리스크 요인 분석",
+        "context": [],
+        "iterations": 0,
+        "needs_more_info": False
+    }
 
-# invoke를 통해 그래프 실행
-result = app.invoke(initial_state)
-print("\n=== FINAL REPORT ===\n")
-print(result["answer"])
+    # invoke를 통해 그래프 실행
+    result = app.invoke(initial_state)
+    print("\n=== FINAL REPORT ===\n")
+    print(result["answer"])
