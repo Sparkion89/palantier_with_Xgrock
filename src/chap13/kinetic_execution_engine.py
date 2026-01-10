@@ -1,6 +1,7 @@
 # chap13/kinetic_execution_engine.py
 
 import os
+import sys
 import json
 import time
 import logging
@@ -12,12 +13,21 @@ from dotenv import load_dotenv
 
 # 환경 변수 로드
 load_dotenv()
+# 모듈 경로 설정 (같은 프로젝트 폴더 내 다른 챕터 파일 로드용)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)) + "/../")
+
+# Chapter 10의 모듈들 임포트
+from chap10.generate_scenario_data import SupplyChainScenarioGenerator
+from chap10.blast_radius_analyzer import BlastRadiusAnalyzer
 
 # 로깅 설정: 트레이딩 시스템에서 로깅은 블랙박스와 같습니다.
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=
+    handlers=[
+        logging.FileHandler("kinetic_execution.log"),  # 로그를 파일에 기록 (블랙박스)
+        logging.StreamHandler()                       # 로그를 콘솔에 출력 (실시간 모니터링)
+    ]
 )
 logger = logging.getLogger("KineticEngine")
 
@@ -217,14 +227,99 @@ class KineticExecutionEngine:
             )
         logger.info(f"Action logged to Graph: {signal['ticker']} {signal['action']} (Graph Update Complete)")
 
-# 실행 예시
+def generate_signals_from_analysis():
+    """
+    [Integration Layer]
+    Chapter 10의 분석 결과(Risk Score)를 Chapter 13의 행동(Signal)으로 변환하는 함수
+    """
+    signals = []
+    
+    # 1. [Scenario] 데이터 준비 (Renesas 공장 화재 시나리오 로드)
+    print("\n[Step 1] 🏗️ Initializing Scenario Data in Neo4j...")
+    generator = SupplyChainScenarioGenerator()
+    generator.generate_renesas_shock_scenario()
+    generator.close()
+
+    # 2. [Reasoning] 파급력 분석 (GraphRAG 수행)
+    print("\n[Step 2] 🌪️ Analyzing Blast Radius (Event: Naka Factory Fire)...")
+    analyzer = BlastRadiusAnalyzer()
+    # 심각도 1.0의 화재 발생 가정
+    impact_report = analyzer.calculate_impact("Naka Factory", 1.0)
+    analyzer.close()
+
+    # 3. [Strategy] 분석 결과를 매매 신호로 변환
+    print(f"\n[Step 3] 🧠 Generating Trading Signals from {len(impact_report)} risks...")
+    
+    # 경쟁사 매핑 (Hedge 전략용 - 실제로는 Graph DB에서 [:COMPETES_WITH]로 조회)
+    competitor_map = {
+        'Apple': {'ticker': '005930.KS', 'name': 'Samsung Elec'}, # 애플 위기 -> 삼성 매수
+        'Tesla': {'ticker': '005380.KS', 'name': 'Hyundai Motor'} # 테슬라 위기 -> 현대차 매수 (예시)
+    }
+
+    for impact in impact_report:
+        ticker = impact['Ticker']      # 예: 'AAPL', 'TSLA'
+        risk_score = impact['RiskScore'] # 예: 0.72
+        path = " -> ".join(impact['SupplyChainPath']) # 예: Renesas -> Foxconn -> Apple
+
+        # 전략 로직: 리스크 점수가 0.5 이상이면 매도(Short)
+        if risk_score > 0.5:
+            # (1) 피해 기업 매도 신호
+            signals.append({
+                'ticker': ticker, 
+                'action': 'SELL',  # 리스크 발생 시 매도
+                'score': risk_score,
+                'reason': f"Supply Chain Shock: {path} (Risk: {risk_score:.2f})"
+            })
+
+            # (2) 헷지(Hedge) 전략: 경쟁사 매수
+            # 애플이 타격을 입으면 -> 경쟁사인 삼성전자(005930.KS)를 매수하여 반사이익 노림
+            # generate_scenario_data.py에 Apple-Samsung 경쟁관계가 정의되어 있음
+            target_name = impact['Sector'] # 혹은 impact['Ticker']로 이름 유추
+            
+            # impact 데이터에 회사 이름(Name)이 없다면 Ticker로 매핑
+            # 시나리오 데이터상: AAPL(Apple), TSLA(Tesla)
+            comp_info = None
+            if 'AAPL' in ticker: comp_info = competitor_map['Apple']
+            elif 'TSLA' in ticker: comp_info = competitor_map['Tesla']
+
+            if comp_info:
+                signals.append({
+                    'ticker': comp_info['ticker'],
+                    'action': 'BUY',
+                    'score': risk_score * 0.8, # 헷지 확신도는 약간 낮게 설정
+                    'reason': f"Hedge Strategy: Long {comp_info['name']} vs Short {ticker}"
+                })
+
+    return signals
+
+# ---------------------------------------------------------
+# 통합 실행 (Main Integration)
+# ---------------------------------------------------------
 if __name__ == "__main__":
     engine = KineticExecutionEngine()
-    # Chapter 10 & 12에서 생성된 가상의 시그널 예시 (통합 시나리오)
-    mock_signals = []
     
     try:
-        engine.process_signals(mock_signals)
+        # 1. 분석 모듈을 통해 동적으로 시그널 생성
+        live_signals = generate_signals_from_analysis()
+        
+        if not live_signals:
+            print("⚠️ No significant risks detected. No signals generated.")
+        else:
+            print("\n" + "="*60)
+            print(f"📡 Generated {len(live_signals)} Live Signals from Graph Analysis")
+            print("="*60)
+            for s in live_signals:
+                print(f"[{s['action']}] {s['ticker']} (Conf: {s['score']:.2f}) | {s['reason'][:50]}...")
+            print("="*60 + "\n")
+
+            # 2. 실행 엔진 가동
+            print("🚀 [Kinetic Engine] Executing Orders based on Analysis...")
+            engine.process_signals(live_signals)
+            print("✅ [Kinetic Engine] Execution Cycle Completed.")
+
+    except Exception as e:
+        print(f"\n⚠️ System Error: {e}")
+        import traceback
+        traceback.print_exc()
     finally:
         engine.close()
-    
