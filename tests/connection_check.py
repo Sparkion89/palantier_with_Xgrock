@@ -8,38 +8,57 @@ from dotenv import load_dotenv
 load_dotenv()
 
 def main():
-    #[수정 1] xAI API를 안 쓸 때를 대비해 기본값 설정 (이 줄을 추가하세요)
+    # 기본값 설정
     sentiment = "Neutral" 
 
     print("--- Cloud Cortex: xAI Grok Query ---")
     try:
         xai_client = Client(api_key=os.getenv("XAI_API_KEY"))
         prompt = "Based on the most recent news and tweets, what is the sentiment for Tesla (TSLA)? Answer with a single word: Positive, Negative, or Neutral."
+        
+        # [수정 1] xAI SDK 전용 메시지 구조로 복구 (이전 오류 해결)
         messages = [{"content": [{"text": prompt}]}]
-        response = xai_client.chat.create(model="grok-beta", messages=messages)
-          
-        #  API 호출 성공 시 값을 덮어씌움
-        if hasattr(response, 'message') and response.message:
-            msg_content = response.message.content
-            sentiment = msg_content[0]["text"].strip() if isinstance(msg_content, list) and len(msg_content) > 0 and "text" in msg_content[0] else str(msg_content).strip()
-        elif hasattr(response, 'content'):
-            content = response.content
-            sentiment = content[0]["text"].strip() if isinstance(content, list) and "text" in content[0] else str(content).strip()
-        else:
+        
+        # [수정 2] model 파라미터가 필요한지 확인 (SDK 버전에 따라 다를 수 있음, 일단 유지)
+        try:
+            response = xai_client.chat.create(model="grok-beta", messages=messages)
+        except TypeError:
+            # 만약 model 인자를 안 받는 구버전 SDK라면 아래처럼 시도
+            response = xai_client.chat.create(messages=messages)
+
+        # [수정 3] 응답 객체 파싱 (첫 번째 로그 분석 결과 반영)
+        # 구조: response -> messages(list) -> content(list) -> text
+        try:
+            if hasattr(response, 'messages') and len(response.messages) > 0:
+                first_msg = response.messages[0]
+                # content가 리스트인지 객체인지 확인하며 접근
+                if hasattr(first_msg, 'content'):
+                    content = first_msg.content
+                    # content가 리스트인 경우 (일반적인 경우)
+                    if isinstance(content, list) and len(content) > 0:
+                        sentiment = content[0].text.strip()
+                    # content가 객체인 경우 (단일 텍스트)
+                    elif hasattr(content, 'text'):
+                        sentiment = content.text.strip()
+            else:
+                # 예상치 못한 구조일 경우 문자열 변환
+                sentiment = str(response).strip()
+                
+        except Exception as parse_error:
+            print(f"Parsing Error: {parse_error}")
             sentiment = str(response).strip()
         
         print(f"Grok Analysis Result: {sentiment}")
         
     except Exception as e:
         print(f"xAI Error: {e}")
-        # 에러 나도 기본값 "Neutral" 유지
+        # 에러 발생 시 "Neutral" 유지
 
 
     print("\n--- Knowledge Graph: Neo4j Storage ---")
     neo4j_uri = os.getenv("NEO4J_URI")
     neo4j_auth = (os.getenv("NEO4J_USERNAME"), os.getenv("NEO4J_PASSWORD"))
     
-    # 관계 변수 r을 명확히 정의
     cypher_query = """
     MERGE (c:Company {ticker: 'TSLA', name: 'Tesla'})
     MERGE (s:Sentiment {value: $sentiment})
@@ -52,13 +71,12 @@ def main():
         with GraphDatabase.driver(neo4j_uri, auth=neo4j_auth) as driver:
             driver.verify_connectivity()
             with driver.session() as session:
-                # [확인] 이제 위에서 정의한 sentiment 변수가 들어갑니다.
                 result = session.run(cypher_query, sentiment=sentiment)
                 record = result.single()
                 if record:
                     print(f"Graph Stored: ({record['c.name']})--[HAS_SENTIMENT]-->({record['s.value']})")
                 else:
-                    print("Graph Stored: (No return value, but query executed)")
+                    print("Graph Stored: (Query executed)")
     except Exception as e:
         print(f"Neo4j Error: {e}")
         return
@@ -71,7 +89,12 @@ def main():
     query = "Based on this sentiment, provide a brief buy/sell recommendation logic for a conservative investor."
     
     try:
+        # 호스트가 지정되지 않았을 때의 예외처리 강화
+        if not ollama_host:
+            ollama_host = "http://localhost:11434"
+            
         client_ollama = ollama.Client(host=ollama_host)
+        
         response = client_ollama.chat(model=model_name, messages=[
             {'role': 'system', 'content': context},
             {'role': 'user', 'content': query},
@@ -84,6 +107,7 @@ def main():
         
     except Exception as e:
         print(f"Ollama Error: {e}")
+        print(">> [필수] 터미널에서 'docker compose -f docker-compose-ollama.yml up -d'를 실행했는지 확인해주세요.")
 
 if __name__ == "__main__":
     main()
