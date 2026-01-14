@@ -1,4 +1,5 @@
-import os
+#chap6/risk_biz_simulator.py
+# import os
 import networkx as nx
 import matplotlib.pyplot as plt
 from dotenv import load_dotenv
