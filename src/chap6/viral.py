@@ -72,32 +72,35 @@ class ViralMetricEngine:
             return round(k_factor, 2)
 
     def update_graph_risk(self, narrative_id: str, k_factor: float):
-        """
-        계산된 K-factor를 그래프 노드에 업데이트하고, 임계치 초과 시 경고 플래그 설정
-        """
-        # 리스크 등급 분류
-        risk_level = "Normal"
-        if k_factor > 5.0: risk_level = "Critical" # 즉각적인 대응 필요
-        elif k_factor > 1.5: risk_level = "Warning" # 모니터링 강화
-        
-        query = """
-        MATCH (n:Narrative {id: $nid})
-        SET n.k_factor = $k, 
-            n.risk_level = $level, 
-            n.last_analyzed = datetime()
-        
-        // 리스크 레벨이 Critical이면 별도의 Alert 노드와 연결 (이력 관리)
-        WITH n
-        WHERE n.risk_level = 'Critical'
-        MERGE (a:Alert {date: date()})
-        MERGE (n)-->(a)
-        
-        RETURN n.topic, n.risk_level
-        """
-        with self.driver.session() as session:
-            record = session.run(query, nid=narrative_id, k=k_factor, level=risk_level).single()
-            if record:
-                print(f"✅ Narrative Analysis Complete: '{record['n.topic']}' -> K={k_factor} ({record['n.risk_level']})")
+            """
+            계산된 K-factor를 그래프 노드에 업데이트하고, 임계치 초과 시 경고 플래그 설정
+            """
+            # 리스크 등급 분류
+            risk_level = "Normal"
+            if k_factor > 5.0: risk_level = "Critical" # 즉각적인 대응 필요
+            elif k_factor > 1.5: risk_level = "Warning" # 모니터링 강화
+            
+            query = """
+            MATCH (n:Narrative {id: $nid})
+            SET n.k_factor = $k, 
+                n.risk_level = $level, 
+                n.last_analyzed = datetime()
+            
+            // 리스크 레벨이 Critical이면 별도의 Alert 노드와 연결 (이력 관리)
+            WITH n
+            WHERE n.risk_level = 'Critical'
+            MERGE (a:Alert {date: date()})
+            
+            // [수정] MERGE는 관계 타입을 반드시 명시해야 합니다. 
+            // (n)-->(a) 대신 (n)-[:TRIGGERS]->(a) 처럼 관계명(:TYPE)을 넣어주세요.
+            MERGE (n)-[:TRIGGERS]->(a)
+            
+            RETURN n.topic, n.risk_level
+            """
+            with self.driver.session() as session:
+                record = session.run(query, nid=narrative_id, k=k_factor, level=risk_level).single()
+                if record:
+                    print(f"✅ Narrative Analysis Complete: '{record['n.topic']}' -> K={k_factor} ({record['n.risk_level']})")
 
 # ---------------------------------------------------------
 # [사용 예시]
@@ -108,7 +111,7 @@ if __name__ == "__main__":
     
     # 예: 테슬라 배터리 화재 관련 내러티브 ID 분석
     # 실제로는 모든 활성 내러티브에 대해 루프를 돌며 실행
-    target_nid = "narrative_tsla_battery_fire_20240325"
+    target_nid = "narrative_67b3d3c9"
     
     k_val = engine.calculate_k_factor(target_nid)
     engine.update_graph_risk(target_nid, k_val)
