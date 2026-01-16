@@ -184,49 +184,49 @@ class KineticExecutionEngine:
                 logger.error(f"Failed to process signal for {signal.get('ticker')}: {e}")
 
     def _log_action_to_graph(self, signal: Dict, result: Dict):
-        """
-        실행된 행동을 Neo4j 온톨로지에 'Action' 노드로 기록하고
-        분석의 근거(Signal)와 연결함. (Audit Trail 확보)
-        """
-        query = """
-        // 1. 기업 노드 매칭
-        MATCH (c:Company {ticker: $ticker})
+            """
+            실행된 행동을 Neo4j 온톨로지에 'Action' 노드로 기록하고
+            분석의 근거(Signal)와 연결함. (Audit Trail 확보)
+            """
+            query = """
+            // 1. 기업 노드 매칭
+            MATCH (c:Company {ticker: $ticker})
+            
+            // 2. Action 노드 생성 (매매 행위)
+            CREATE (a:Action:Trade {
+                id: $order_id,
+                type: $side,
+                price: $price,
+                quantity: $qty,
+                timestamp: datetime($timestamp),
+                status: $status
+            })
+            
+            // 3. 인과관계 연결: 기업 --> 액션
+            // [수정] MERGE는 관계 생성을 위해 반드시 관계 타입(예: :TARGETS)을 명시해야 함
+            MERGE (a)-[:TARGETS]->(c)
+            
+            // 4. 전략/이유 연결 (추적성 확보)
+            // "이 행동은 이러한 이유로 실행되었다"
+            SET a.reason = $reason, a.confidence = $confidence, a.strategy = 'KineticAlpha'
+            
+            RETURN a.id
+            """
+            
+            with self.driver.session() as session:
+                session.run(query, 
+                    ticker=signal['ticker'],
+                    order_id=result['order_id'],
+                    side=signal['action'],
+                    price=result['filled_price'],
+                    qty=result['filled_qty'],
+                    timestamp=result['timestamp'],
+                    status=result['status'],
+                    reason=signal.get('reason', 'N/A'),
+                    confidence=signal.get('score', 0.0)
+                )
+            logger.info(f"Action logged to Graph: {signal['ticker']} {signal['action']} (Graph Update Complete)")
         
-        // 2. Action 노드 생성 (매매 행위)
-        CREATE (a:Action:Trade {
-            id: $order_id,
-            type: $side,
-            price: $price,
-            quantity: $qty,
-            timestamp: datetime($timestamp),
-            status: $status
-        })
-        
-        // 3. 인과관계 연결: 기업 --> 액션
-        // "이 행동은 이 기업을 대상으로 했다"
-        MERGE (a)-->(c)
-        
-        // 4. 전략/이유 연결 (추적성 확보)
-        // "이 행동은 이러한 이유로 실행되었다"
-        SET a.reason = $reason, a.confidence = $confidence, a.strategy = 'KineticAlpha'
-        
-        RETURN a.id
-        """
-        
-        with self.driver.session() as session:
-            session.run(query, 
-                ticker=signal['ticker'],
-                order_id=result['order_id'],
-                side=signal['action'],
-                price=result['filled_price'],
-                qty=result['filled_qty'],
-                timestamp=result['timestamp'],
-                status=result['status'],
-                reason=signal.get('reason', 'N/A'),
-                confidence=signal.get('score', 0.0)
-            )
-        logger.info(f"Action logged to Graph: {signal['ticker']} {signal['action']} (Graph Update Complete)")
-
 def generate_signals_from_analysis():
     """
     [Integration Layer]
