@@ -160,15 +160,75 @@ my-palantier/
 ├── .env                     # 환경 변수 (API 키 등)
 ├── requirements.txt         # 파이썬 의존성 목록
 ├── data/                    # Neo4j 데이터 마운트 경로
-└── src/
-    ├── chap5/
-    │   └── narrative_scout.py    # xAI 기반 내러티브 수집기
-    ├── chap6/
-    │   ├── viral.py              # 바이럴 계수 분석 엔진
-    │   └── risk_biz_simulator.py # 공급망 리스크 시뮬레이터
-    └── chap7/
-        ├── ingest_etf_data.py    # ETF 데이터 적재 및 수급 분석
-        └── liquidity_waterfall.py # 자금 흐름 시각화 및 OODA 대응
+└── src
+    ├── __init__.py
+    ├── api_clients
+    │   ├── __init__.py
+    │   ├── __pycache__
+    │   │   ├── collections.cpython-310.pyc
+    │   │   └── collections.cpython-313.pyc
+    │   ├── collection_manager.py
+    │   ├── data
+    │   │   └── raw_documents
+    │   │       └── tesla_10k.pdf
+    │   └── xai_client.py
+    ├── chap10
+    │   ├── __pycache__
+    │   │   ├── blast_radius_analyzer.cpython-312.pyc
+    │   │   └── generate_scenario_data.cpython-312.pyc
+    │   ├── blast_radius_analyzer.py
+    │   ├── calc_blast_radius.cypher
+    │   ├── event_scout_agent.py
+    │   ├── execute_supply_chain_strategy.py
+    │   ├── generate_scenario_data.py
+    │   ├── schema_init.py
+    │   └── visual_style_prep.cypher
+    ├── chap11
+    │   ├── analyze_director_factions.py
+    │   ├── analyze_inheritance_play.py
+    │   ├── analyze_power_rank.py
+    │   ├── detect_circular_ownership.py
+    │   ├── entity_resolution.py
+    │   ├── governance_scout.py
+    │   ├── initialize_schema.py
+    │   └── screen_activist_targets.py
+    ├── chap12
+    │   ├── generate_strategic_report.py
+    │   └── macro_ontology_engine.py
+    ├── chap13
+    │   └── kinetic_execution_engine.py
+    ├── chap4
+    │   ├── __pycache__
+    │   │   └── schema.cpython-312.pyc
+    │   ├── loader.py
+    │   └── schema.py
+    ├── chap5
+    │   └── ingestion_agent.py
+    ├── chap6
+    │   ├── narrative_scout.py
+    │   ├── risk_biz_simulator.py
+    │   └── viral.py
+    ├── chap7
+    │   ├── __pycache__
+    │   │   └── etf_ingestion.cpython-312.pyc
+    │   ├── etf_ingestion.py
+    │   ├── flow_impact_analyzer.py
+    │   ├── ingest_etf_data.py
+    │   └── liquidity_waterfall.py
+    ├── chap8
+    │   └── research_agent.py
+    ├── chap9
+    │   └── local_model_arena.py
+    ├── config.py
+    ├── graph_engine
+    │   ├── __init__.py
+    │   ├── connection.py
+    │   └── schema.py
+    ├── integration_test.py
+    ├── local_reasoning
+    │   ├── __init__.py
+    │   └── ollama_agent.py
+    └── main.py
 
 ```
 
