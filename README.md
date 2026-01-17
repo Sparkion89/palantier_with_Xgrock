@@ -218,18 +218,8 @@ my-palantier/
     ├── chap8
     │   └── research_agent.py
     ├── chap9
-    │   └── local_model_arena.py
-    ├── config.py
-    ├── graph_engine
-    │   ├── __init__.py
-    │   ├── connection.py
-    │   └── schema.py
-    ├── integration_test.py
-    ├── local_reasoning
-    │   ├── __init__.py
-    │   └── ollama_agent.py
-    └── main.py
-
+        └── local_model_arena.py
+    
 ```
 
 ---
